@@ -1,7 +1,7 @@
 // @ts-nocheck
 import mongoose from "mongoose";
 const productSchema = new mongoose.Schema({
-  name: { type: String, required: true, trim: true, maxlength: 110 },
+  name: { type: String, required: true, trim: true, maxlength: 100 },
   slug: { type: String, lowercase: true, trim: true },
   description: { type: String, default: "", maxlength: 2400 },
   image: { type: String, required: true },
