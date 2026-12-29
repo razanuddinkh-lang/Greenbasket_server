@@ -11,7 +11,7 @@ const MAX_MESSAGE_LENGTH = 1200;
 const MAX_HISTORY = 12;
 const MAX_CATALOGUE_PRODUCTS = 300;
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_FALLBACK_MODELS = ["gemini-3.8-flash"];
+const BUILT_IN_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const DEFAULT_WELCOME = "Hi! I’m your GreenBasket shopping assistant. Ask me about grocery products, meals, substitutions or weekly shopping lists.";
 const DEFAULT_QUICK_PROMPTS = [
   "Build a weekly grocery list",
@@ -40,11 +40,13 @@ function publicConfig(config) {
 
 function candidateModels() {
   const primary = String(process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
-  const extra = String(process.env.GEMINI_FALLBACK_MODELS || DEFAULT_FALLBACK_MODELS.join(","))
+  const extra = String(process.env.GEMINI_FALLBACK_MODELS || "")
     .split(/[\s,]+/)
     .map(value => value.trim())
     .filter(Boolean);
-  return [...new Set([primary, ...extra].filter(Boolean))];
+  // Always keep working built-in fallbacks, even if a deployment env still
+  // pins GEMINI_MODEL to an overloaded or retired Gemini model.
+  return [...new Set([primary, ...extra, ...BUILT_IN_FALLBACK_MODELS].filter(Boolean))];
 }
 
 function errorStatus(error) {

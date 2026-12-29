@@ -82,10 +82,11 @@ router.get("/integrations", async (_req, res) => {
     gemini: {
       apiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-      fallbackModels: String(process.env.GEMINI_FALLBACK_MODELS || "gemini-3.8-flash")
-        .split(/[\s,]+/)
-        .map(value => value.trim())
-        .filter(Boolean)
+      fallbackModels: [...new Set([
+        ...String(process.env.GEMINI_FALLBACK_MODELS || "").split(/[\s,]+/).map(value => value.trim()).filter(Boolean),
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash"
+      ].filter(model => model && model !== (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite")))]
     },
     cloudinary: { configured: Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) }
   } });
