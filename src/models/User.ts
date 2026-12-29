@@ -30,6 +30,7 @@ const userSchema = new mongoose.Schema(
 
     passwordResetTokenHash: { type: String, default: null, select: false },
     passwordResetExpires: { type: Date, default: null, select: false },
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true },
 );

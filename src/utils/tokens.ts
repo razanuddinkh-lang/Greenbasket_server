@@ -7,7 +7,7 @@ export function createToken(user: any): string {
   }
 
   return jwt.sign(
-    { sub: user._id.toString(), role: user.role },
+    { sub: user._id.toString(), role: user.role, pv: user.tokenVersion || 0 },
     secret,
     { expiresIn: process.env.JWT_EXPIRES_IN || "7d" } as jwt.SignOptions,
   );
@@ -19,6 +19,7 @@ export function safeUser(user: any): Record<string, unknown> {
     passwordHash,
     passwordResetTokenHash,
     passwordResetExpires,
+    tokenVersion,
     emailVerificationTokenHash,
     emailVerificationExpires,
     __v,

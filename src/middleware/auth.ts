@@ -15,6 +15,11 @@ export async function requireAuth(req, res, next) {
     const user = await User.findById(payload.sub).populate("store");
     if (!user) return res.status(401).json({ message: "Your account is unavailable. Please contact support." });
 
+    // Tokens issued before a password reset must not stay valid on other devices.
+    if ((payload.pv || 0) !== (user.tokenVersion || 0)) {
+      return res.status(401).json({ message: "Your password was changed. Please sign in again." });
+    }
+
     if (user.role === "manager" && user.emailVerified !== true) {
       return res.status(403).json({
         message: "Please verify your manager email before using the dashboard.",

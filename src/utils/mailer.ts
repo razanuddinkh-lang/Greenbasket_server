@@ -19,7 +19,8 @@ export async function sendGreenBasketEmail(message: OutgoingEmail): Promise<void
   const host = process.env.SMTP_HOST?.trim();
   const user = process.env.SMTP_USER?.trim();
   const pass = process.env.SMTP_PASS?.trim();
-  const port = Number(process.env.SMTP_PORT || 587);
+  const configuredPort = Number(process.env.SMTP_PORT || 587);
+  const port = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 587;
 
   if (!host || !user || !pass) {
     throw new Error(
@@ -34,6 +35,10 @@ export async function sendGreenBasketEmail(message: OutgoingEmail): Promise<void
       ? process.env.SMTP_SECURE.toLowerCase() === "true"
       : port === 465,
     auth: { user, pass },
+    // Fail fast instead of leaving the forgot-password request hanging when SMTP is unreachable.
+    connectionTimeout: 15_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
   });
 
   await transporter.sendMail({

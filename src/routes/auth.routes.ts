@@ -16,10 +16,49 @@ const passwordIsValid = (value) =>
   typeof value === "string" && value.length >= 8 && /[A-Z]/.test(value) && /[a-z]/.test(value) && /\d/.test(value);
 const slugify = (value) =>
   value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || `store-${Date.now()}`;
-const frontendUrl = () => (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/$/, "");
+const normalizeOrigin = (value) => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return new URL(value.trim()).origin;
+  } catch {
+    return null;
+  }
+};
+const isLocalOrigin = (origin) => {
+  try {
+    const url = new URL(origin);
+    return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+};
+const configuredFrontendOrigins = () =>
+  [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS || "").split(/[\s,]+/)]
+    .map(normalizeOrigin)
+    .filter(Boolean);
+/**
+ * Prefer the configured FRONTEND_URL, but recover from missing/localhost-only
+ * configuration when a browser request arrives from an allowed frontend origin.
+ * This keeps reset and verification emails pointing at the deployed site.
+ */
+const frontendUrl = (req) => {
+  const isProduction = process.env.NODE_ENV === "production";
+  const configured = normalizeOrigin(process.env.FRONTEND_URL);
+  const requestOrigin = normalizeOrigin(req?.headers?.origin);
+  const usableConfigured = configured && !(isProduction && isLocalOrigin(configured)) ? configured : null;
+  if (usableConfigured) return usableConfigured;
+  if (
+    requestOrigin &&
+    configuredFrontendOrigins().includes(requestOrigin) &&
+    !(isProduction && isLocalOrigin(requestOrigin))
+  ) {
+    return requestOrigin;
+  }
+  return configured || "http://localhost:3000";
+};
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
-async function createManagerEmailVerification(user) {
+async function createManagerEmailVerification(user, req) {
   if (!isSmtpConfigured()) {
     throw new Error("Manager email verification is unavailable because SMTP is not configured. Add SMTP_HOST, SMTP_USER and SMTP_PASS to server/.env.");
   }
@@ -30,7 +69,7 @@ async function createManagerEmailVerification(user) {
   user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await user.save();
 
-  const verifyUrl = `${frontendUrl()}/verify-email?token=${encodeURIComponent(token)}`;
+  const verifyUrl = `${frontendUrl(req)}/verify-email?token=${encodeURIComponent(token)}`;
   const safeName = escapeHtml(user.name);
   await sendGreenBasketEmail({
     to: user.email,
@@ -94,7 +133,7 @@ router.post("/register", async (req, res, next) => {
       });
       createdUser.store = createdStore._id;
       await createdUser.save();
-      await createManagerEmailVerification(createdUser);
+      await createManagerEmailVerification(createdUser, req);
 
       return res.status(201).json({
         code: "MANAGER_EMAIL_VERIFICATION_SENT",
@@ -152,7 +191,7 @@ router.post("/resend-manager-verification", async (req, res, next) => {
 
     const user = await User.findOne({ email, role: "manager" });
     if (user && user.emailVerified !== true && user.managerVerificationStatus !== "rejected") {
-      await createManagerEmailVerification(user);
+      await createManagerEmailVerification(user, req);
     }
 
     // Do not reveal whether the submitted address is registered.
@@ -172,19 +211,30 @@ router.post("/forgot-password", async (req, res, next) => {
 
     const user = await User.findOne({ email }).select("+passwordResetTokenHash +passwordResetExpires");
     if (user) {
+      const previousTokenHash = user.passwordResetTokenHash;
+      const previousExpires = user.passwordResetExpires;
       const token = crypto.randomBytes(32).toString("hex");
       user.passwordResetTokenHash = sha256(token);
       user.passwordResetExpires = new Date(Date.now() + 15 * 60 * 1000);
       await user.save();
 
-      const resetUrl = `${frontendUrl()}/reset-password?token=${encodeURIComponent(token)}`;
+      const resetUrl = `${frontendUrl(req)}/reset-password?token=${encodeURIComponent(token)}`;
       const safeName = escapeHtml(user.name);
-      await sendGreenBasketEmail({
-        to: user.email,
-        subject: "Reset your GreenBasket password",
-        text: `Hello ${user.name},\n\nReset your password within 15 minutes:\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
-        html: `<p>Hello ${safeName},</p><p>Use this link to reset your GreenBasket password. It expires in 15 minutes.</p><p><a href="${resetUrl}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
-      });
+      try {
+        await sendGreenBasketEmail({
+          to: user.email,
+          subject: "Reset your GreenBasket password",
+          text: `Hello ${user.name},\n\nReset your password within 15 minutes:\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
+          html: `<p>Hello ${safeName},</p><p>Use this link to reset your GreenBasket password. It expires in 15 minutes.</p><p><a href="${resetUrl}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+        });
+      } catch (mailError) {
+        // Do not leave a reset token saved when the email could not be delivered.
+        user.passwordResetTokenHash = previousTokenHash;
+        user.passwordResetExpires = previousExpires;
+        await user.save().catch(() => undefined);
+        console.error("[GreenBasket] Password reset email failed:", mailError);
+        return res.status(502).json({ message: "We could not send the reset email right now. Please try again shortly." });
+      }
     }
 
     return res.json({ message: "If an account exists for that email, password reset instructions have been sent." });
@@ -211,6 +261,7 @@ router.post("/reset-password", async (req, res, next) => {
     if (!user) return res.status(400).json({ message: "This reset link is invalid or has expired. Request a new one." });
 
     user.passwordHash = await bcrypt.hash(password, 12);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     user.passwordResetTokenHash = null;
     user.passwordResetExpires = null;
     await user.save();
