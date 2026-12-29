@@ -6,6 +6,7 @@ import Order from "../models/Order.js";
 import Payment from "../models/Payment.js";
 import { requireAuth, allowRoles } from "../middleware/auth.js";
 import { initializeSSL } from "../utils/sslcommerz.js";
+import { notifyOrderCancelledByCustomer, notifyOrderPlaced, notifyOrderStatusChanged } from "../utils/orderNotifications.js";
 
 const router = Router();
 const orderNumber = () => `GB${Date.now().toString().slice(-8)}${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
@@ -161,6 +162,7 @@ router.post("/checkout", requireAuth, allowRoles("customer"), async (req, res, n
     await Order.updateMany({ _id: { $in: createdOrderIds } }, { $set: { payment: payment._id } });
 
     if (paymentMethod === "cod") {
+      await notifyOrderPlaced(createdOrders.map(order => order._id), { paymentReceived: false });
       return res.status(201).json({ message: "Order placed successfully.", orders: createdOrders, transactionId });
     }
 
@@ -289,6 +291,7 @@ router.patch("/:id/status", requireAuth, allowRoles("manager"), async (req, res,
     }
     const order = await Order.findById(previous._id).populate("customer", "name email").populate("store", "name");
     if (order.paymentMethod === "cod") await reconcileCodPayment(order.payment);
+    if (previous.status !== req.body.status) await notifyOrderStatusChanged(previous._id, previous.status);
     res.json({ order, message: "Order status updated." });
   } catch (error) { next(error); }
 });
@@ -318,6 +321,7 @@ router.patch("/:id/cancel", requireAuth, allowRoles("customer"), async (req, res
     }
     const order = await Order.findById(previous._id).populate("store", "name");
     await reconcileCodPayment(order.payment);
+    await notifyOrderCancelledByCustomer(previous._id);
     res.json({ message: "Order cancelled.", order });
   } catch (error) { next(error); }
 });

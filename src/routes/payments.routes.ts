@@ -4,6 +4,7 @@ import Order from "../models/Order.js";
 import Payment from "../models/Payment.js";
 import Product from "../models/Product.js";
 import { querySSLBySessionKey, validateSSL } from "../utils/sslcommerz.js";
+import { notifyOrderPlaced, notifyPaymentFailed } from "../utils/orderNotifications.js";
 
 const router = Router();
 const frontend = () => (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/$/, "");
@@ -49,13 +50,17 @@ async function completePaidPayment(payment, validation) {
     },
     { new: true }
   );
-  const current = updated || await Payment.findById(payment._id);
-  if (!current || current.status !== "Paid") return false;
+  if (!updated) {
+    const current = await Payment.findById(payment._id);
+    return Boolean(current && current.status === "Paid");
+  }
 
-  await Order.updateMany(
-    { payment: payment._id, paymentStatus: "Unpaid", status: { $nin: ["Cancelled", "Delivered"] } },
-    { $set: { paymentStatus: "Paid", status: "Pending" } }
-  );
+  const orderFilter = { payment: payment._id, paymentStatus: "Unpaid", status: { $nin: ["Cancelled", "Delivered"] } };
+  const ordersToNotify = await Order.find(orderFilter).select("_id").lean();
+  await Order.updateMany(orderFilter, { $set: { paymentStatus: "Paid", status: "Pending" } });
+  if (ordersToNotify.length) {
+    await notifyOrderPlaced(ordersToNotify.map(order => order._id), { paymentReceived: true });
+  }
   return true;
 }
 
@@ -68,17 +73,24 @@ async function closeVerifiedFailedPayment(payment, status, verifiedResponse) {
   if (!updatedPayment) return;
 
   const orders = await Order.find({ payment: payment._id, paymentStatus: "Unpaid", status: { $ne: "Cancelled" } });
+  const cancelledOrderIds = [];
   for (const order of orders) {
     const updatedOrder = await Order.findOneAndUpdate(
       { _id: order._id, paymentStatus: "Unpaid", status: { $ne: "Cancelled" } },
       { $set: { status: "Cancelled", paymentStatus: "Failed", stockDeducted: false } },
       { new: true }
     );
-    if (updatedOrder && order.stockDeducted) {
-      for (const item of updatedOrder.items) {
-        await Product.updateOne({ _id: item.product }, { $inc: { stock: item.quantity } });
+    if (updatedOrder) {
+      cancelledOrderIds.push(updatedOrder._id);
+      if (order.stockDeducted) {
+        for (const item of updatedOrder.items) {
+          await Product.updateOne({ _id: item.product }, { $inc: { stock: item.quantity } });
+        }
       }
     }
+  }
+  if (cancelledOrderIds.length) {
+    await notifyPaymentFailed(cancelledOrderIds, status, payment.transactionId);
   }
 }
 
