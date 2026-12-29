@@ -79,7 +79,14 @@ router.get("/integrations", async (_req, res) => {
       apiPublicUrlIsHttps: publicUrlIsHttps,
       note: "Credential authenticity is confirmed by SSLCommerz during the payment-session request; this screen never displays or tests a secret password."
     },
-    gemini: { apiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()), model: process.env.GEMINI_MODEL || "gemini-3.8-flash" },
+    gemini: {
+      apiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      fallbackModels: String(process.env.GEMINI_FALLBACK_MODELS || "gemini-3.8-flash")
+        .split(/[\s,]+/)
+        .map(value => value.trim())
+        .filter(Boolean)
+    },
     cloudinary: { configured: Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) }
   } });
 });
